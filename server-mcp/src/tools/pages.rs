@@ -178,6 +178,23 @@ fn page_structured(text: &str, meta: PageMeta) -> Value {
     structured
 }
 
+/// `ifRevision` as given, when it names a content revision. `*` or any other
+/// precondition would let a write replace text the caller never read.
+fn content_revision(value: Option<String>) -> Result<Option<String>, ToolError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    match value.trim().trim_matches('"').strip_prefix("sha256:") {
+        Some(hash) if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            Ok(Some(value))
+        }
+        _ => Err(ToolError::new(format!(
+            "`ifRevision` must be a revision returned by `read` or a previous write, like \
+             \"sha256:…\"; got {value:?}. Nothing was written."
+        ))),
+    }
+}
+
 /// `error` of a request for `page` (at `path`) as the tool reports it;
 /// `action` names the request.
 fn file_error(error: FileError, action: &str, page: &str, path: &str) -> ToolError {
@@ -186,7 +203,7 @@ fn file_error(error: FileError, action: &str, page: &str, path: &str) -> ToolErr
         FileError::Conflict { expected, current } => conflict_message(
             &path_to_page(path),
             &expected,
-            current.as_deref(),
+            current.is_some(),
             "Please re-read the page and retry.",
         ),
         FileError::Status { status, body } => {
@@ -446,6 +463,7 @@ impl Tools {
             content,
             if_revision,
         } = args;
+        let if_revision = content_revision(if_revision)?;
         let path = page_to_path(&page)?;
         let written = pages::write_page(
             &self.api(caller, &space),
@@ -494,6 +512,7 @@ impl Tools {
             dry_run,
             if_revision,
         } = args;
+        let if_revision = content_revision(if_revision)?;
         let edits = to_edits(edits)?;
         let path = page_to_path(&page)?;
         let opts = EditOpts {

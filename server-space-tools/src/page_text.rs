@@ -171,12 +171,15 @@ pub fn truncate_to_boundary(text: &str, max: usize) -> &str {
 /// A write refused because `page` is no longer at revision `expected`;
 /// `current` is the revision it is at, if it still exists. `reread` tells
 /// the caller how to recover on its surface.
-pub fn conflict_message(page: &str, expected: &str, current: Option<&str>, reread: &str) -> String {
-    let detail = match current {
-        Some(current) => format!("the current revision is {current}"),
-        None => "the page no longer exists or the revision is not valid".to_owned(),
+/// The current revision is left out: a caller holding it could overwrite the
+/// newer text without reading it.
+pub fn conflict_message(page: &str, expected: &str, exists: bool, reread: &str) -> String {
+    let detail = if exists {
+        "it has changed since"
+    } else {
+        "the page no longer exists or the revision is not valid"
     };
-    format!("page \"{page}\" changed since revision {expected}; {detail}. {reread}")
+    format!("page \"{page}\" is no longer at revision {expected}: {detail}. {reread}")
 }
 
 #[cfg(test)]
@@ -262,15 +265,16 @@ mod tests {
     }
 
     #[test]
-    fn conflict_message_names_both_revisions() {
+    fn conflict_message_withholds_the_current_revision() {
         let reread = "Please re-read the page and retry.";
+        let changed = conflict_message("Notes", "r1", true, reread);
         assert_eq!(
-            conflict_message("Notes", "r1", Some("r2"), reread),
-            "page \"Notes\" changed since revision r1; the current revision is r2. Please re-read the page and retry."
+            changed,
+            "page \"Notes\" is no longer at revision r1: it has changed since. Please re-read the page and retry."
         );
         assert_eq!(
-            conflict_message("Notes", "r1", None, reread),
-            "page \"Notes\" changed since revision r1; the page no longer exists or the revision is not valid. Please re-read the page and retry."
+            conflict_message("Notes", "r1", false, reread),
+            "page \"Notes\" is no longer at revision r1: the page no longer exists or the revision is not valid. Please re-read the page and retry."
         );
     }
 

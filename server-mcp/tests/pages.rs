@@ -265,8 +265,11 @@ async fn write_with_stale_if_revision_reports_conflict() {
         )
         .await;
     assert!(is_error(&r));
-    assert!(text(&r).contains("changed since revision"));
-    assert!(text(&r).contains(&current));
+    assert!(text(&r).contains("is no longer at revision"));
+    assert!(
+        !text(&r).contains(current.trim_matches('"')),
+        "the error must not hand out the current revision: {r}"
+    );
     assert!(text(&r).contains("re-read the page"));
     assert_eq!(text(&env.call("read", json!({"page": "Doc"})).await), "v2");
 
@@ -453,7 +456,35 @@ async fn edit_with_stale_if_revision_reports_conflict() {
         )
         .await;
     assert!(is_error(&r));
-    assert!(text(&r).contains("changed since revision"));
+    assert!(text(&r).contains("is no longer at revision"));
+}
+
+#[tokio::test]
+async fn write_and_edit_refuse_a_revision_that_is_not_a_content_hash() {
+    let env = env();
+    env.write("Doc", "v1\n").await;
+    for revision in ["*", "\"*\"", "W/\"sha256:abc\"", "sha256:", "sha256:zz", ""] {
+        let w = env
+            .call(
+                "write",
+                json!({"page": "Doc", "content": "replaced", "ifRevision": revision}),
+            )
+            .await;
+        assert!(is_error(&w), "write with {revision:?}: {w}");
+        assert!(text(&w).contains("Nothing was written"), "{w}");
+        let e = env
+            .call(
+                "edit",
+                json!({"page": "Doc", "ifRevision": revision,
+                       "edits": [{"oldText": "v1", "newText": "edited"}]}),
+            )
+            .await;
+        assert!(is_error(&e), "edit with {revision:?}: {e}");
+    }
+    assert_eq!(
+        text(&env.call("read", json!({"page": "Doc"})).await),
+        "v1\n"
+    );
 }
 
 #[tokio::test]
