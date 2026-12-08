@@ -23,6 +23,7 @@ percent-encoding = { workspace = true }
 similar = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 tower = { version = "0.5", features = ["util"] }
+tracing = { workspace = true }
 
 [dev-dependencies]
 silverbullet-server-common = { path = "../server-common", features = ["testing"] }

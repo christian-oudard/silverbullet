@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 use silverbullet_server::auth::mcp::normalize_authority;
 
-use crate::tool::{Caller, ToolSet};
+use crate::tool::{Caller, CallerCredential, ToolSet};
 
 const LATEST_INITIALIZE_VERSION: &str = "2025-11-25";
 const SUPPORTED_INITIALIZE_VERSIONS: [&str; 2] = ["2025-06-18", "2025-11-25"];
@@ -283,7 +283,36 @@ async fn call_tool(
         Some(v) if v.is_object() => v.clone(),
         Some(_) => return Err((INVALID_PARAMS, "arguments must be an object".into())),
     };
-    Ok(tools.call(caller, name, args).await)
+    let target = call_target(&args);
+    let result = tools.call(caller, name, args).await;
+    let grant = match &caller.credential {
+        CallerCredential::Grant { grant_id, .. } => grant_id.as_str(),
+        CallerCredential::Local => "local",
+    };
+    let failed = result.get("isError").and_then(Value::as_bool) == Some(true);
+    tracing::info!(
+        user = %caller.username,
+        grant,
+        tool = name,
+        target = %target,
+        failed,
+        "MCP tool call"
+    );
+    Ok(result)
+}
+
+/// The space and pages a call names, for the log: never page content.
+fn call_target(args: &Value) -> String {
+    let space = args.get("space").and_then(Value::as_str).unwrap_or("");
+    let mut pages: Vec<&str> = args
+        .get("page")
+        .and_then(Value::as_str)
+        .into_iter()
+        .collect();
+    if let Some(list) = args.get("pages").and_then(Value::as_array) {
+        pages.extend(list.iter().filter_map(Value::as_str));
+    }
+    format!("{space}:{}", pages.join(","))
 }
 
 #[cfg(test)]
@@ -298,6 +327,15 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+
+    #[test]
+    fn call_target_names_space_and_pages_but_not_content() {
+        let args = json!({"space": "Notes", "page": "A", "content": "secret"});
+        assert_eq!(call_target(&args), "Notes:A");
+        let args = json!({"space": "Notes", "pages": ["A", "B"]});
+        assert_eq!(call_target(&args), "Notes:A,B");
+        assert_eq!(call_target(&json!({"code": "print(1)"})), ":");
+    }
     use crate::tool::{text_result, ToolDef, ToolResult};
 
     struct FakeTools;
